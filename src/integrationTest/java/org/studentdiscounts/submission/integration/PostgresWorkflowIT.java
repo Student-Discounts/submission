@@ -281,7 +281,7 @@ class PostgresWorkflowIT {
                     + offer
                     + "\",\"payload\":{}}"));
     UUID id = UUID.fromString(created.body().path("id").asText());
-    assertThat(created.body().has("draftBasePlaceRowVersion")).isFalse();
+    assertThat(created.body().path("draftBasePlaceRowVersion").intValue()).isEqualTo(3);
     commands.submit(author, id, 0, "submit");
     var first = store.latest(store.find(id));
     assertThat(first.basePlaceRowVersion()).isEqualTo(3);
@@ -297,7 +297,7 @@ class PostgresWorkflowIT {
                     + first.payload()
                     + ",\"expectedCatalogRowVersion\":7}");
     when(clients.offer(offer))
-        .thenReturn(new BusinessClients.Offer(offer, place, "ACTIVE", 8, 4, publicSnapshot));
+        .thenReturn(new BusinessClients.Offer(offer, place, "ACTIVE", 8, 5, publicSnapshot));
     assertThat(queries.comparison(reviewer, id).path("catalogRowVersion").asInt()).isEqualTo(8);
     assertThatThrownBy(() -> corrections.correct(reviewer, id, rowVersion, "stale", body))
         .isInstanceOf(SubmissionException.class)
@@ -307,16 +307,38 @@ class PostgresWorkflowIT {
     body.put("expectedCatalogRowVersion", 8);
     var corrected = corrections.correct(reviewer, id, rowVersion, "fresh", body);
     assertThat(corrected.status()).isEqualTo(201);
-    assertThat(corrected.body().has("basePlaceRowVersion")).isFalse();
+    assertThat(corrected.body().path("basePlaceRowVersion").intValue()).isEqualTo(5);
     var second = store.latest(store.find(id));
     assertThat(second.previousVersionId()).isEqualTo(first.id());
     assertThat(second.versionNo()).isEqualTo(2);
     assertThat(second.baseOfferRowVersion()).isEqualTo(8);
-    assertThat(second.basePlaceRowVersion()).isEqualTo(3);
     assertThat(second.createdBy()).isEqualTo(reviewer.id());
     assertThat(store.version(id, 1)).isEqualTo(first);
     assertThat(second.resolvedTimezone()).isEqualTo("Europe/Moscow");
     assertThat(corrections.correct(reviewer, id, rowVersion, "fresh", body)).isEqualTo(corrected);
+    assertThat(first.basePlaceRowVersion()).isEqualTo(3);
+    assertThat(second.basePlaceRowVersion()).isEqualTo(5);
+    assertThat(store.find(id).draftBasePlaceRowVersion()).isEqualTo(5);
+    var metadata =
+        jdbc.query(
+            "SELECT payload::text FROM publication_metadata_outbox WHERE submission_id=:id"
+                + " ORDER BY occurred_at,id",
+            Map.of("id", id),
+            (rs, n) -> parse(rs.getString(1)));
+    assertThat(metadata).hasSize(2);
+    for (var event : metadata) {
+      assertThat(event.path("eventType").asText()).isEqualTo("SubmissionPublicationMetadata");
+      assertThat(event.path("producer").asText()).isEqualTo("submission");
+      assertThat(event.path("data").path("submissionId").asText()).isEqualTo(id.toString());
+      assertThat(event.path("data").path("type").asText()).isEqualTo("CHANGE");
+      assertThat(event.path("data").path("resolvedTimezone").asText()).isEqualTo("Europe/Moscow");
+    }
+    assertThat(metadata.get(0).path("data").path("versionId").asText())
+        .isEqualTo(first.id().toString());
+    assertThat(metadata.get(0).path("data").path("basePlaceRowVersion").asInt()).isEqualTo(3);
+    assertThat(metadata.get(1).path("data").path("versionId").asText())
+        .isEqualTo(second.id().toString());
+    assertThat(metadata.get(1).path("data").path("basePlaceRowVersion").asInt()).isEqualTo(5);
   }
 
   @Test

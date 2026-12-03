@@ -178,6 +178,9 @@ class BusinessClientsTest {
     body.set(body.get().replace("\"placeRowVersion\":0", "\"placeRowVersion\":-1"));
     assertThatThrownBy(() -> clients.offer(id))
         .isInstanceOf(BusinessClients.DependencyUnavailable.class);
+    body.set(body.get().replace(",\"placeRowVersion\":-1", ""));
+    assertThatThrownBy(() -> clients.offer(id))
+        .isInstanceOf(BusinessClients.DependencyUnavailable.class);
     body.set(
         "{\"id\":\""
             + id

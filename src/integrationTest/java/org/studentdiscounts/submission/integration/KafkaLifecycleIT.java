@@ -30,6 +30,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.studentdiscounts.submission.config.SubmissionProperties;
 import org.studentdiscounts.submission.domain.PayloadJson;
+import org.studentdiscounts.submission.submission.SubmissionStore;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
@@ -44,7 +45,7 @@ class KafkaLifecycleIT {
   static NamedParameterJdbcTemplate jdbc;
   static TransactionTemplate tx;
   static final ObjectMapper json = new ObjectMapper();
-  static final String METADATA_TOPIC = WorkflowRepository.PUBLICATION_METADATA_TOPIC;
+  static final String METADATA_TOPIC = "catalog.publication.metadata.v1";
   static final Clock clock = Clock.systemUTC();
 
   @BeforeAll
@@ -55,7 +56,6 @@ class KafkaLifecycleIT {
     Flyway.configure().dataSource(ds).load().migrate();
     jdbc = new NamedParameterJdbcTemplate(ds);
     tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
-    createTopic(METADATA_TOPIC);
   }
 
   @Test
@@ -71,7 +71,7 @@ class KafkaLifecycleIT {
         .set("payload", fixture.payload());
     service.process(approved);
     assertEquals("APPROVED", status(fixture.id()));
-    assertEquals(2, count("outbox_events", fixture.id()));
+    assertEquals(1, count("outbox_events", fixture.id()));
     ObjectNode published = event("OfferPublished", "catalog", fixture, 1);
     published
         .withObject("data")
@@ -88,7 +88,7 @@ class KafkaLifecycleIT {
     duplicate.put("eventId", UUID.randomUUID().toString());
     service.process(duplicate);
     assertEquals(2, count("submission_status_history", fixture.id()));
-    assertEquals(3, count("outbox_events", fixture.id()));
+    assertEquals(2, count("outbox_events", fixture.id()));
     ObjectNode conflict = published.deepCopy();
     conflict.put("eventId", UUID.randomUUID().toString());
     conflict
@@ -187,6 +187,7 @@ class KafkaLifecycleIT {
         .thenReturn(new BusinessClients.Offer(target, place, "ACTIVE", 7, 4, fixture.payload()));
     var service = new WorkflowService(new WorkflowRepository(jdbc, json, clock), tx, clients);
     assertEquals(0, count("outbox_events", fixture.id()));
+    assertEquals(1, count("publication_metadata_outbox", fixture.id()));
     var approved = event("SubmissionApproved", "moderation", fixture, 0);
     approved
         .withObject("data")
@@ -196,7 +197,8 @@ class KafkaLifecycleIT {
     service.process(approved);
     var replay = approved.deepCopy().put("eventId", UUID.randomUUID().toString());
     service.process(replay);
-    assertEquals(2, count("outbox_events", fixture.id()));
+    assertEquals(1, count("outbox_events", fixture.id()));
+    assertEquals(1, count("publication_metadata_outbox", fixture.id()));
     var published = event("OfferPublished", "catalog", fixture, 1);
     published.withObject("data").putArray("offerIds").add(target.toString());
     service.process(published);
@@ -205,6 +207,7 @@ class KafkaLifecycleIT {
     service.process(suspended);
     String topic = "submission.events." + UUID.randomUUID();
     createTopic(topic);
+    createTopic(METADATA_TOPIC);
     var producerFactory =
         new DefaultKafkaProducerFactory<String, String>(
             Map.of(
@@ -220,7 +223,7 @@ class KafkaLifecycleIT {
                 true));
     var template = new KafkaTemplate<>(producerFactory);
     var relay = new OutboxRelay(new OutboxRepository(jdbc, clock), tx, template, properties(topic));
-    assertEquals(4, count("outbox_events", fixture.id()));
+    assertEquals(3, count("outbox_events", fixture.id()));
     try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
       var other =
           new OutboxRelay(new OutboxRepository(jdbc, clock), tx, template, properties(topic));
@@ -230,6 +233,7 @@ class KafkaLifecycleIT {
       second.get();
       relay.relayBatch();
     }
+    new PublicationMetadataRelay(jdbc, tx, template, clock, properties(topic)).relayBatch();
     try (var consumer =
         new KafkaConsumer<String, String>(
             Map.of(
@@ -261,7 +265,7 @@ class KafkaLifecycleIT {
             states.add(value.path("data").path("toStatus").asText());
           }
         }
-      assertEquals(List.of(1, 3, 4), sequences, "two relays cannot overtake an aggregate sequence");
+      assertEquals(List.of(1, 2, 3), sequences, "two relays cannot overtake an aggregate sequence");
       assertEquals(List.of("APPROVED", "PUBLISHED", "SUSPENDED"), states);
       assertEquals(1, metadata.size());
       var publishedMetadata = metadata.getFirst();
@@ -591,7 +595,7 @@ class KafkaLifecycleIT {
   }
 
   private static Fixture fixture(String state, String attachments, UUID target, UUID place) {
-    UUID id = UUID.randomUUID(), author = UUID.randomUUID(), version = UUID.randomUUID();
+    UUID id = UUID.randomUUID(), author = UUID.randomUUID();
     ObjectNode payload =
         (ObjectNode)
             json.readTree(
@@ -612,25 +616,23 @@ class KafkaLifecycleIT {
             .addValue("payload", payload.toString())
             .addValue("place", place)
             .addValue("target", target));
-    jdbc.update(
-        """
-        insert into submission_versions(id,submission_id,version_no,payload,payload_schema_version,
-              content_sha256,created_by,resolved_timezone,base_offer_row_version,base_place_row_version)
-        values(:version,:id,1,cast(:payload as jsonb),1,:hash,:author,'Europe/Moscow',:offerBase,:placeBase)
-        """,
-        new MapSqlParameterSource()
-            .addValue("version", version)
-            .addValue("id", id)
-            .addValue("payload", payload.toString())
-            .addValue("hash", PayloadJson.hash(payload))
-            .addValue("author", author)
-            .addValue("offerBase", target == null ? null : 7)
-            .addValue("placeBase", place == null ? null : 3));
-    jdbc.update(
-        "update submissions set status=cast(:state as submission_status),current_version_no=1 where"
-            + " id=:id",
-        Map.of("state", state, "id", id));
-    return new Fixture(id, author, version, payload);
+    var store = new SubmissionStore(jdbc, json, clock);
+    return tx.execute(ignored -> {
+      var version =
+          store.append(
+              store.lock(id),
+              payload,
+              PayloadJson.hash(payload),
+              target == null ? null : 7,
+              place == null ? null : 3,
+              author,
+              "Europe/Moscow");
+      jdbc.update(
+          "update submissions set status=cast(:state as submission_status),current_version_no=1"
+              + " where id=:id",
+          Map.of("state", state, "id", id));
+      return new Fixture(id, author, version.id(), payload);
+    });
   }
 
   static ObjectNode event(String type, String producer, Fixture f, int row) {
