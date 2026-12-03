@@ -74,7 +74,7 @@ public class AuthorSubmissionCommands {
                   request.place(),
                   request.offer(),
                   prepared.payload(),
-                  initial.base(),
+                  initial.offerBase(),
                   initial.placeBase());
           store.history(row, null, SubmissionStatus.DRAFT, null, actor.id(), null);
           return views.metadata(201, row);
@@ -83,7 +83,7 @@ public class AuthorSubmissionCommands {
 
   private record CreateRequest(SubmissionType type, UUID place, UUID offer, JsonNode payload) {}
 
-  private record InitialSnapshot(ObjectNode payload, Integer base, Integer placeBase) {}
+  private record InitialSnapshot(ObjectNode payload, Integer offerBase, Integer placeBase) {}
 
   private CreateRequest createRequest(JsonNode body) {
     if (!body.isObject()) throw SubmissionException.invalid("", "INVALID_VALUE");
@@ -165,7 +165,8 @@ public class AuthorSubmissionCommands {
               row.status(),
               prepared.payload(),
               row.currentVersionNo(),
-              row.draftBaseOfferRowVersion()));
+              row.draftBaseOfferRowVersion(),
+              row.draftBasePlaceRowVersion()));
     });
   }
 
@@ -222,7 +223,8 @@ public class AuthorSubmissionCommands {
                   SubmissionStatus.SUBMITTED,
                   null,
                   version.versionNo(),
-                  row.draftBaseOfferRowVersion());
+                  row.draftBaseOfferRowVersion(),
+                  row.draftBasePlaceRowVersion());
           for (var asset : prepared.assets())
             store.recordMedia(version, asset.id(), asset.status(), asset.revision());
           store.history(
@@ -246,7 +248,8 @@ public class AuthorSubmissionCommands {
               SubmissionStatus.CANCELLED,
               null,
               row.currentVersionNo(),
-              row.draftBaseOfferRowVersion());
+              row.draftBaseOfferRowVersion(),
+              row.draftBasePlaceRowVersion());
       store.history(cancelled, row.status(), cancelled.status(), version, actor.id(), null);
       store.statusEvent(cancelled, row.status(), version, actor.id(), null);
       return views.metadata(200, cancelled);

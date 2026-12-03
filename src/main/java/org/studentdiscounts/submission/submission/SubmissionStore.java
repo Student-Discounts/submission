@@ -85,7 +85,7 @@ public class SubmissionStore {
               publishedOffers(result),
               result.getTimestamp("created_at").toInstant(),
               result.getTimestamp("updated_at").toInstant(),
-              (Integer) result.getObject("draft_base_place_row_version"));
+              result.getObject("draft_base_place_row_version", Integer.class));
 
   private List<UUID> publishedOffers(ResultSet result) throws SQLException {
     var ids = result.getArray("published_offer_ids");
@@ -106,7 +106,7 @@ public class SubmissionStore {
               result.getObject("created_by", UUID.class),
               result.getTimestamp("created_at").toInstant(),
               result.getString("resolved_timezone"),
-              (Integer) result.getObject("base_place_row_version"));
+              result.getObject("base_place_row_version", Integer.class));
 
   private JsonNode parse(String value) {
     return value == null ? null : json.readTree(value);
@@ -175,9 +175,9 @@ public class SubmissionStore {
     jdbc.update(
         """
         INSERT INTO submission_versions(id,submission_id,version_no,previous_version_id,payload,
-                payload_schema_version,content_sha256,base_offer_row_version,created_by,created_at,resolved_timezone,
-                base_place_row_version)
-        VALUES(:id,:sid,:no,:prev,CAST(:payload AS jsonb),1,:hash,:base,:actor,:now,:zone,:placeBase)
+                payload_schema_version,content_sha256,base_offer_row_version,base_place_row_version,
+                created_by,created_at,resolved_timezone)
+        VALUES(:id,:sid,:no,:prev,CAST(:payload AS jsonb),1,:hash,:base,:placeBase,:actor,:now,:zone)
         """,
         params(
             "id",
@@ -194,14 +194,14 @@ public class SubmissionStore {
             hash,
             "base",
             base,
+            "placeBase",
+            placeBase,
             "actor",
             actor,
             "now",
             java.sql.Timestamp.from(now),
             "zone",
-            zone,
-            "placeBase",
-            placeBase));
+            zone));
     VersionRow version =
         new VersionRow(
             id,
@@ -257,12 +257,18 @@ public class SubmissionStore {
   }
 
   public SubmissionRow update(
-      SubmissionRow row, SubmissionStatus status, JsonNode draft, Integer version, Integer base) {
+      SubmissionRow row,
+      SubmissionStatus status,
+      JsonNode draft,
+      Integer version,
+      Integer base,
+      Integer placeBase) {
     int count =
         jdbc.update(
             """
             UPDATE submissions SET status=CAST(:status AS submission_status),draft_payload=CAST(:draft AS jsonb),
                     current_version_no=:no,draft_base_offer_row_version=:base,
+                    draft_base_place_row_version=:placeBase,
                     row_version=row_version+1,updated_at=:now
             WHERE id=:id AND row_version=:expected
             """,
@@ -275,6 +281,8 @@ public class SubmissionStore {
                 version,
                 "base",
                 base,
+                "placeBase",
+                placeBase,
                 "now",
                 java.sql.Timestamp.from(clock.instant()),
                 "id",
@@ -282,13 +290,6 @@ public class SubmissionStore {
                 "expected",
                 row.rowVersion()));
     if (count != 1) throw new SubmissionException(412, "STALE_ROW_VERSION");
-    return find(row.id());
-  }
-
-  public SubmissionRow rebasePlaceDraft(SubmissionRow row, Integer placeBase) {
-    jdbc.update(
-        "UPDATE submissions SET draft_base_place_row_version=:placeBase WHERE id=:id",
-        params("placeBase", placeBase, "id", row.id()));
     return find(row.id());
   }
 
@@ -460,8 +461,8 @@ public class SubmissionStore {
         """
         INSERT INTO submissions(id,type,author_id,target_place_id,target_offer_id,draft_payload,
                 draft_base_offer_row_version,draft_base_place_row_version,created_at,updated_at)
-        VALUES(:id,CAST(:type AS submission_type),:author,:place,:offer,CAST(:payload AS jsonb),:base,
-               :placeBase,:now,:now)
+        VALUES(:id,CAST(:type AS submission_type),:author,:place,:offer,CAST(:payload AS jsonb),
+               :base,:placeBase,:now,:now)
         """,
         params(
             "id",

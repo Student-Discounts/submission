@@ -218,7 +218,8 @@ class PostgresWorkflowIT {
           status,
           status == SubmissionStatus.CHANGES_REQUESTED ? store.latest(row).payload() : null,
           row.currentVersionNo(),
-          row.draftBaseOfferRowVersion());
+          row.draftBaseOfferRowVersion(),
+          row.draftBasePlaceRowVersion());
       return null;
     });
   }
@@ -280,8 +281,10 @@ class PostgresWorkflowIT {
                     + offer
                     + "\",\"payload\":{}}"));
     UUID id = UUID.fromString(created.body().path("id").asText());
+    assertThat(created.body().path("draftBasePlaceRowVersion").intValue()).isEqualTo(3);
     commands.submit(author, id, 0, "submit");
     var first = store.latest(store.find(id));
+    assertThat(first.basePlaceRowVersion()).isEqualTo(3);
     fixtureStatus(id, SubmissionStatus.IN_REVIEW);
     SubmissionActor reviewer = moderator();
     int rowVersion = store.find(id).rowVersion();
@@ -304,6 +307,7 @@ class PostgresWorkflowIT {
     body.put("expectedCatalogRowVersion", 8);
     var corrected = corrections.correct(reviewer, id, rowVersion, "fresh", body);
     assertThat(corrected.status()).isEqualTo(201);
+    assertThat(corrected.body().path("basePlaceRowVersion").intValue()).isEqualTo(5);
     var second = store.latest(store.find(id));
     assertThat(second.previousVersionId()).isEqualTo(first.id());
     assertThat(second.versionNo()).isEqualTo(2);

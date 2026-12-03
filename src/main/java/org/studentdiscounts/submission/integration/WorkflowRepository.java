@@ -220,7 +220,7 @@ public class WorkflowRepository {
                :actor,:reason,:correlation,:now)
         """,
         params);
-    Long sequence =
+    long sequence =
         jdbc.queryForObject(
             """
             select coalesce(max(aggregate_sequence),0)+1 from outbox_events where submission_id=:id

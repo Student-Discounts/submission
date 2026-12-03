@@ -69,6 +69,7 @@ public class BusinessClients {
           "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
   private final RestClient catalog;
   private final RestClient media;
+  private final String mediaServiceToken;
   private final RestClient geo;
   private final RestClient organizations;
 
@@ -83,6 +84,7 @@ public class BusinessClients {
     var dependencies = properties.dependencies();
     catalog = client(dependencies.catalogBaseUrl(), factory);
     media = client(dependencies.mediaBaseUrl(), factory);
+    mediaServiceToken = dependencies.mediaServiceToken();
     geo = client(dependencies.geoBaseUrl(), factory);
     organizations = client(dependencies.organizationsBaseUrl(), factory);
   }
@@ -152,7 +154,12 @@ public class BusinessClients {
 
   public MediaAsset media(UUID id) {
     return checked(() -> {
-      JsonNode asset = get(media, "/media/v1/assets/{id}", id);
+      JsonNode asset =
+          response(
+              media
+                  .get()
+                  .uri("/media/v1/assets/{id}", id)
+                  .header("X-Service-Token", mediaServiceToken));
       UUID actualId = uuid(asset, "id");
       String status = text(asset, "status");
       if (!actualId.equals(id) || !MEDIA_STATES.contains(status))
