@@ -238,7 +238,8 @@ public class WorkflowRepository {
     }
   }
 
-  private void enqueue(MapSqlParameterSource params, UUID eventId, long sequence, ObjectNode event) {
+  private void enqueue(
+      MapSqlParameterSource params, UUID eventId, long sequence, ObjectNode event) {
     params
         .addValue("eventId", eventId)
         .addValue("sequence", sequence)
@@ -324,7 +325,8 @@ public class WorkflowRepository {
       UUID eventId,
       long sequence) {
     ObjectNode event =
-        envelope("SubmissionStatusChanged", correlation, eventId).put("aggregateSequence", sequence);
+        envelope("SubmissionStatusChanged", correlation, eventId)
+            .put("aggregateSequence", sequence);
     ObjectNode data =
         event
             .putObject("data")

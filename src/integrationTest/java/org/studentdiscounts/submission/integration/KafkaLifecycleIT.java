@@ -198,10 +198,7 @@ class KafkaLifecycleIT {
     service.process(replay);
     assertEquals(2, count("outbox_events", fixture.id()));
     var published = event("OfferPublished", "catalog", fixture, 1);
-    published
-        .withObject("data")
-        .putArray("offerIds")
-        .add(target.toString());
+    published.withObject("data").putArray("offerIds").add(target.toString());
     service.process(published);
     var suspended = event("SubmissionSuspended", "catalog", fixture, 2);
     suspended.withObject("data").put("reason", "CATALOG_SUSPENDED");

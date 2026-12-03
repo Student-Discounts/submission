@@ -33,7 +33,12 @@ public class BusinessClients {
       int rowVersion) {}
 
   public record Offer(
-      UUID id, UUID placeId, String status, int rowVersion, int placeRowVersion, JsonNode payload) {}
+      UUID id,
+      UUID placeId,
+      String status,
+      int rowVersion,
+      int placeRowVersion,
+      JsonNode payload) {}
 
   public record MediaAsset(UUID id, UUID ownerId, String status, long revision) {}
 
@@ -151,7 +156,8 @@ public class BusinessClients {
     return checked(() -> {
       JsonNode asset =
           response(
-              media.get()
+              media
+                  .get()
                   .uri("/media/v1/assets/{id}", id)
                   .header("X-Service-Token", mediaServiceToken));
       UUID actualId = uuid(asset, "id");

@@ -63,7 +63,8 @@ class SubmissionPropertiesTest {
 
   @Test
   void mediaServiceTokenIsRequired() {
-    context.withPropertyValues("submission.dependencies.media-service-token=")
+    context
+        .withPropertyValues("submission.dependencies.media-service-token=")
         .run(started -> assertThat(started).hasFailed());
   }
 
