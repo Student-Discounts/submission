@@ -1,5 +1,6 @@
 package org.studentdiscounts.submission.integration;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.util.List;
@@ -23,6 +25,7 @@ import org.springframework.test.context.support.TestPropertySourceUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
@@ -92,6 +95,26 @@ class SecurityHttpContractIT {
         .andExpect(status().isOk())
         .andExpect(header().exists("X-Correlation-ID"));
     mvc.perform(get("/unmapped")).andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void protectsNonBearerWritesWithoutCreatingSessionsOrBreakingBearerWrites() throws Exception {
+    mvc.perform(post("/api/v1/probe"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string("WWW-Authenticate", "Bearer"))
+        .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+        .andExpect(cookie().httpOnly("XSRF-TOKEN", true))
+        .andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull());
+
+    mvc.perform(post("/api/v1/probe").header("Authorization", "Bearer nonsense"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string("WWW-Authenticate", "Bearer error=\"invalid_token\""));
+
+    mvc.perform(
+            post("/api/v1/probe").header("Authorization", "Bearer " + token(List.of("STUDENT"))))
+        .andExpect(status().isOk())
+        .andExpect(content().string("written"))
+        .andExpect(header().doesNotExist("Set-Cookie"));
   }
 
   @Test
@@ -206,6 +229,11 @@ class SecurityHttpContractIT {
     })
     String probe() {
       return "ok";
+    }
+
+    @PostMapping("/api/v1/probe")
+    String writeProbe() {
+      return "written";
     }
   }
 }
