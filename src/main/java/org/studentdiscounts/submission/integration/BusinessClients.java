@@ -30,6 +30,7 @@ public class BusinessClients {
       JsonNode location,
       String categoryCode,
       String timezone,
+      UUID organizationId,
       int rowVersion) {}
 
   public record Offer(
@@ -130,6 +131,7 @@ public class BusinessClients {
           point,
           text(place, "categoryCode"),
           timezone,
+          place.hasNonNull("organizationId") ? uuid(place, "organizationId") : null,
           nonnegativeInt(place, "rowVersion"));
     });
   }
@@ -197,6 +199,10 @@ public class BusinessClients {
               point.path("lon").decimalValue().toPlainString());
       return ZoneId.of(text(response, "timezone"));
     });
+  }
+
+  public boolean hasOrganizationProvider() {
+    return organizations != null;
   }
 
   public Authorization authorize(UUID userId, UUID placeId) {

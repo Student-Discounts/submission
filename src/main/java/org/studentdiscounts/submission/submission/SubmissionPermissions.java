@@ -55,10 +55,21 @@ public class SubmissionPermissions {
       throw new SubmissionException(403, "FORBIDDEN");
     }
     if (actor.roles().contains(ActorRole.ORG_REPRESENTATIVE)) {
-      var authorization = clients.authorize(actor.id(), targetPlace);
-      if (!authorization.allowed() || !authorization.verified()) {
+      if (!canRepresent(actor, targetPlace))
         throw new SubmissionException(403, "ORGANIZATION_FORBIDDEN");
-      }
+    }
+  }
+
+  private boolean canRepresent(SubmissionActor actor, UUID targetPlace) {
+    if (actor.organizationIds().isEmpty()) return false;
+    try {
+      UUID owner = clients.place(targetPlace).organizationId();
+      if (owner == null || !actor.organizationIds().contains(owner)) return false;
+      if (!clients.hasOrganizationProvider()) return true;
+      var authorization = clients.authorize(actor.id(), targetPlace);
+      return authorization.allowed() && authorization.verified();
+    } catch (BusinessClients.ReferenceNotFound missing) {
+      return false;
     }
   }
 

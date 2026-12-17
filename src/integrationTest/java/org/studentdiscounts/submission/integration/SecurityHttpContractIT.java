@@ -122,6 +122,8 @@ class SecurityHttpContractIT {
     clearInvocations(limiter);
     for (var bad :
         List.of(
+            AuthContractIT.claims().claim("org_ids", List.of("1-1-1-1-1")).build(),
+            AuthContractIT.claims().claim("org_ids", "invalid").build(),
             AuthContractIT.claims().subject("invalid").build(),
             AuthContractIT.claims().subject(null).build(),
             AuthContractIT.claims().subject("1-1-1-1-1").build(),
