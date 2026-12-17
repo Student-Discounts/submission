@@ -1,5 +1,8 @@
 package org.studentdiscounts.submission.config;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -13,7 +16,10 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfException;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -37,7 +43,12 @@ public class SecurityConfig {
       PostgresRateLimiter rateLimiter,
       SubmissionProperties properties)
       throws Exception {
-    return http.csrf(AbstractHttpConfigurer::disable)
+    AccessDeniedHandler forbidden =
+        (request, response, failure) ->
+            SecurityProblems.write(
+                mapper, request, response, 403, "FORBIDDEN", "Insufficient permissions");
+    // Resource-server bearer requests are exempted by Spring; other requests stay protected.
+    return http.csrf(csrf -> csrf.csrfTokenRepository(new CookieCsrfTokenRepository()))
         .cors(Customizer.withDefaults())
         .sessionManagement(
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -55,35 +66,22 @@ public class SecurityConfig {
                 .authenticated())
         .exceptionHandling(errors ->
             errors
-                .authenticationEntryPoint((request, response, failure) -> {
-                  response.setHeader("WWW-Authenticate", "Bearer");
-                  SecurityProblems.write(
-                      mapper,
-                      request,
-                      response,
-                      401,
-                      "UNAUTHORIZED",
-                      "A valid bearer token is required");
-                })
-                .accessDeniedHandler((request, response, failure) ->
-                    SecurityProblems.write(
-                        mapper, request, response, 403, "FORBIDDEN", "Insufficient permissions")))
+                .authenticationEntryPoint((request, response, failure) ->
+                    rejectBearer(mapper, request, response, "Bearer"))
+                .accessDeniedHandler((request, response, failure) -> {
+                  // CSRF runs before authentication; preserve the bearer-only API's 401 contract.
+                  if (failure instanceof CsrfException) {
+                    rejectBearer(mapper, request, response, "Bearer");
+                  } else {
+                    forbidden.handle(request, response, failure);
+                  }
+                }))
         .oauth2ResourceServer(resource ->
             resource
                 .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(converter))
-                .authenticationEntryPoint((request, response, failure) -> {
-                  response.setHeader("WWW-Authenticate", "Bearer error=\"invalid_token\"");
-                  SecurityProblems.write(
-                      mapper,
-                      request,
-                      response,
-                      401,
-                      "UNAUTHORIZED",
-                      "A valid bearer token is required");
-                })
-                .accessDeniedHandler((request, response, failure) ->
-                    SecurityProblems.write(
-                        mapper, request, response, 403, "FORBIDDEN", "Insufficient permissions")))
+                .authenticationEntryPoint((request, response, failure) ->
+                    rejectBearer(mapper, request, response, "Bearer error=\"invalid_token\""))
+                .accessDeniedHandler(forbidden))
         .addFilterBefore(new CorrelationFilter(), SecurityContextHolderFilter.class)
         .addFilterBefore(
             new RequestBodyLimitFilter(properties.limits().maxBodyBytes(), mapper),
@@ -91,5 +89,16 @@ public class SecurityConfig {
         .addFilterAfter(
             new UserRateLimitFilter(rateLimiter, mapper), BearerTokenAuthenticationFilter.class)
         .build();
+  }
+
+  private static void rejectBearer(
+      ObjectMapper mapper,
+      HttpServletRequest request,
+      HttpServletResponse response,
+      String challenge)
+      throws IOException {
+    response.setHeader("WWW-Authenticate", challenge);
+    SecurityProblems.write(
+        mapper, request, response, 401, "UNAUTHORIZED", "A valid bearer token is required");
   }
 }
