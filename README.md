@@ -51,7 +51,7 @@ curl --fail http://localhost:8081/actuator/health/readiness
 
 ## Configuration
 
-`application.yml` is the nonlocal configuration: required DB credentials, broker, issuer/JWKS and Catalog/Media/Geo URLs have **no production password/mock defaults**. Missing or invalid required settings fail startup. Organization provider may be absent and then representative target-bound writes fail closed. `application-local.yml` explicitly supplies development-only defaults. `.env.example` documents local values; Compose reads `.env`, but host Gradle does not automatically load it. To load it into the host shell: `set -a; source .env; set +a`. Never commit populated secrets.
+`application.yml` is the nonlocal configuration: required DB credentials, broker, issuer/JWKS and Catalog/Media/Geo URLs have **no production password/mock defaults**. Missing or invalid required settings fail startup. Without an extra organization provider, representative writes still require the signed scope and a matching place owner from Catalog. `application-local.yml` explicitly supplies development-only defaults. `.env.example` documents local values; Compose reads `.env`, but host Gradle does not automatically load it. To load it into the host shell: `set -a; source .env; set +a`. Never commit populated secrets.
 
 Submission-owned values bind once into immutable, validated `SubmissionProperties` groups (`limits`, `cors`, `dependencies`, `workers`, `kafka`), registered by `SubmissionConfiguration`. HTTP business bases are typed `URI`; invalid protocols/credentials/query fragments fail before serving traffic, without DNS resolution or contacting providers. Required Catalog/Media/Geo bases cannot be omitted; an empty organization base remains absent. Body/rate/batch limits must be positive and scheduler/send durations at least one millisecond. Existing `*-ms` property names and bare numeric millisecond values are preserved with `@DurationUnit(MILLIS)`; explicit duration values such as `500ms` also work. Empty CORS disables cross-origin access.
 
@@ -70,7 +70,7 @@ Spring Boot owns the JWT decoder and authority converter through `spring.securit
 | `SD_SUBMISSION_MEDIA_BASE_URL` | `http://localhost:8090`, explicit local mock |
 | `SD_SUBMISSION_MEDIA_SERVICE_TOKEN` | Required outside `local`; must equal Media's `SD_MEDIA_SERVICE_TOKEN`. Sent only to `GET /media/v1/assets/{id}`. |
 | `SD_SUBMISSION_GEO_BASE_URL` | `http://localhost:8090`, explicit local mock |
-| `SD_SUBMISSION_ORGANIZATIONS_BASE_URL` | `http://localhost:8090`, explicit local mock; absent provider denies safely |
+| `SD_SUBMISSION_ORGANIZATIONS_BASE_URL` | `http://localhost:8090`, explicit local mock; set an empty value to use JWT and Catalog alone |
 | `SD_SUBMISSION_CORS_ALLOWED_ORIGINS` | local `http://localhost:5173`; otherwise empty/disabled |
 | `SD_SUBMISSION_MAX_BODY_BYTES` | `262144`, including chunked bodies; overflow 413 |
 | `SD_SUBMISSION_REQUESTS_PER_MINUTE` | `120` per authenticated actor in PostgreSQL UTC-minute windows; 429 + Retry-After |
@@ -87,9 +87,9 @@ The external `auth/` service owns registration, passwords, login, refresh, logou
 
 Submission verifies access-token signatures against auth's `GET /.well-known/jwks.json`, checking issuer, audience and expiry using Spring's resource server. It uses UUID `sub` for ownership/rate limits and maps only its supported roles to business permissions. Unknown roles grant no Submission permissions; missing roles do not authorize author/reviewer operations. Bearer headers only; no trusted identity headers, cookies or per-request `/api/v1/me` introspection.
 
-Auth issues five-minute access tokens. Offline validation cannot immediately observe logout, session revocation, blocking or changed roles before expiry; clients refresh through auth. Auth currently has no cross-service current-rights introspection endpoint. Organization verification/membership remains a separate unavailable business contract and fails closed outside explicit local fixtures.
+Auth issues five-minute access tokens. Offline validation cannot immediately observe logout, session revocation, blocking or changed roles before expiry; clients refresh through auth. Auth currently has no cross-service current-rights introspection endpoint. A representative without confirmed organizations cannot act on a place.
 
-Students author their own submissions; NEW_PLACE requires STUDENT. For target-bound NEW_OFFER/CHANGE create/edit/submit, presence of ORG_REPRESENTATIVE always requires `allowed && verified` organization authorization, even with STUDENT also present. Foreign private submissions return404; no cross-author list exists. Reviewers cannot review/correct their own submission. Editable drafts remain owner-only.
+Students author their own submissions; NEW_PLACE requires STUDENT. For target-bound NEW_OFFER/CHANGE create/edit/submit, presence of ORG_REPRESENTATIVE requires the catalog place owner in the signed `org_ids` UUID array. A configured external organization provider must additionally return `allowed && verified`, even with STUDENT also present. Foreign private submissions return404; no cross-author list exists. Reviewers cannot review/correct their own submission. Editable drafts remain owner-only.
 
 ## HTTP commands
 
@@ -140,11 +140,11 @@ Inbox/business/history/outbox commit together. Transient broker/DB errors receiv
 | Catalog publication | Explicit smoke event fixture following committed approval; no real public offers created |
 | Media | Mock metadata + explicit fixture events; no uploads, scanner, quarantine storage, byte/type checks or S3 implementation |
 | Geo | Explicit Moscow/UTC lookup and no-match fixtures; no real geocoder |
-| Organization membership | Explicit verified/denied mock contract, unavailable from current auth; production fail closed |
+| Organization membership | Verified org_ids from Auth and organizationId from Catalog, plus optional provider checks |
 | Moderation | Explicit human-decision event fixtures; no auto-approver or decision store; smoke does not manufacture moderator tokens |
 | Risk / duplicates | Not implemented here; no fake score or safety claim |
 
-Static business mappings in `dev/stubs/mappings` match known URLs/query values only; all unknown requests404. Categories `cafe` active / `inactive` inactive; place `019a0000-0000-7000-8000-000000000001`; two offers ending0011/0012 at revision7; exact Moscow point59.9571/30.3083; suggestions city `No Match`, address `Unknown` returns empty. Default known-place organization responses deny.
+Static business mappings in `dev/stubs/mappings` match known URLs/query values only; all unknown requests404. Categories `cafe` active / `inactive` inactive; place `019a0000-0000-7000-8000-000000000001`; offers ending 0011/0012 at revision 7, second place ending 0002 with offer ending 0021 for another organization; exact Moscow point59.9571/30.3083; suggestions city `No Match`, address `Unknown` returns empty. Default known-place organization responses deny.
 
 For actor-specific Media/verified organization fixtures, obtain two actual authenticated UUID subjects, then:
 

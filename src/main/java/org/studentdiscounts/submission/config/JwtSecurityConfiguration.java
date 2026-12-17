@@ -18,19 +18,32 @@ public class JwtSecurityConfiguration {
     return new JwtClaimValidator<>(JwtClaimNames.EXP, Objects::nonNull);
   }
 
+  private static boolean canonicalUuid(Object value) {
+    if (!(value instanceof String text)) return false;
+    try {
+      return UUID.fromString(text).toString().equalsIgnoreCase(text);
+    } catch (IllegalArgumentException invalid) {
+      return false;
+    }
+  }
+
+  @Bean
+  OAuth2TokenValidator<Jwt> organizationIdsValidator() {
+    var validator =
+        new JwtClaimValidator<Object>(
+            "org_ids",
+            value ->
+                value instanceof Collection<?> ids
+                    && ids.stream().allMatch(JwtSecurityConfiguration::canonicalUuid));
+    return jwt ->
+        jwt.hasClaim("org_ids") ? validator.validate(jwt) : OAuth2TokenValidatorResult.success();
+  }
+
   /** The submission domain and per-user rate limiter require a canonical UUID identity. */
   @Bean
   OAuth2TokenValidator<Jwt> submissionSubjectValidator() {
     return new JwtClaimValidator<Object>(
-        JwtClaimNames.SUB,
-        value -> {
-          if (!(value instanceof String subject)) return false;
-          try {
-            return UUID.fromString(subject).toString().equalsIgnoreCase(subject);
-          } catch (IllegalArgumentException invalid) {
-            return false;
-          }
-        });
+        JwtClaimNames.SUB, JwtSecurityConfiguration::canonicalUuid);
   }
 
   /**

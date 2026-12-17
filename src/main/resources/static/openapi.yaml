@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: Stateless RS256 Bearer JWT issued by external auth. Exact audience student-discounts-api; UUID sub/sid and
     string-array roles. STUDENT, ORG_REPRESENTATIVE, MODERATOR, SENIOR_MODERATOR only. Any representative role on target-bound
-    writes always requires verified organization authorization even together with STUDENT. No per-request auth introspection;
+    writes requires the Catalog owner in signed org_ids and approval by any configured organization provider even together with STUDENT. No per-request auth introspection;
     issued tokens may remain valid for auth’s five-minute TTL. Errors are RFC9457. Request cap262144 bytes; default120 requests/user/UTC-minute;
     correlation header [A-Za-z0-9._:-]{1,64} accepted or generated and returned. Client cannot set service metadata. No approve/reject
     REST endpoints.

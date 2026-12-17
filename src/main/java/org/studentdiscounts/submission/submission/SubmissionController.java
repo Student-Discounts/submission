@@ -2,6 +2,7 @@ package org.studentdiscounts.submission.submission;
 
 import java.net.URI;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -56,7 +57,11 @@ public class SubmissionController {
         if (claims.contains(role.name())) roles.add(role);
       }
     }
-    return new SubmissionActor(UUID.fromString(jwt.getSubject()), roles);
+    var organizations = new HashSet<UUID>();
+    if (roles.contains(ActorRole.ORG_REPRESENTATIVE) && jwt.hasClaim("org_ids")) {
+      for (String id : jwt.getClaimAsStringList("org_ids")) organizations.add(UUID.fromString(id));
+    }
+    return new SubmissionActor(UUID.fromString(jwt.getSubject()), roles, organizations);
   }
 
   @PostMapping("/submissions")

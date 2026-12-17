@@ -265,6 +265,44 @@ class PostgresWorkflowIT {
   }
 
   @Test
+  void representativeCanOnlyProposeChangesForTheCurrentOwner() {
+    UUID place = UUID.randomUUID();
+    UUID offer = UUID.randomUUID();
+    UUID owner = UUID.randomUUID();
+    var actor =
+        new SubmissionActor(
+            author.id(), Set.of(ActorRole.STUDENT, ActorRole.ORG_REPRESENTATIVE), Set.of(owner));
+    var info = mock(BusinessClients.Place.class);
+    when(clients.place(place)).thenReturn(info);
+    when(clients.offer(offer))
+        .thenReturn(new BusinessClients.Offer(offer, place, "ACTIVE", 7, 3, full()));
+    var change =
+        parse(
+            """
+            {"type":"CHANGE","targetPlaceId":"%s","targetOfferId":"%s","payload":{}}
+            """
+                .formatted(place, offer));
+    when(info.organizationId()).thenReturn(UUID.randomUUID());
+    assertThatThrownBy(() -> commands.create(actor, "foreign-org", change))
+        .isInstanceOf(SubmissionException.class)
+        .extracting("status")
+        .isEqualTo(403);
+    when(info.organizationId()).thenReturn(owner);
+    var created = commands.create(actor, "own-org", change);
+    UUID id = UUID.fromString(created.body().path("id").asText());
+    when(info.organizationId()).thenReturn(UUID.randomUUID());
+    assertThatThrownBy(() -> commands.patch(actor, id, 0, parse("{}")))
+        .isInstanceOf(SubmissionException.class)
+        .extracting("status")
+        .isEqualTo(403);
+    assertThatThrownBy(() -> commands.submit(actor, id, 0, "send"))
+        .isInstanceOf(SubmissionException.class)
+        .extracting("status")
+        .isEqualTo(403);
+    assertThat(store.find(id).status()).isEqualTo(SubmissionStatus.DRAFT);
+  }
+
+  @Test
   void correctionsFreezeNewSnapshotAndExplicitChangeBase() {
     UUID place = UUID.randomUUID(), offer = UUID.randomUUID();
     JsonNode publicSnapshot = full();

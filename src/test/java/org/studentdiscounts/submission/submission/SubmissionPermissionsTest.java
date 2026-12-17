@@ -109,13 +109,25 @@ class SubmissionPermissionsTest {
     var actor =
         new SubmissionActor(
             UUID.randomUUID(), Set.of(ActorRole.STUDENT, ActorRole.ORG_REPRESENTATIVE));
+    assertThatThrownBy(() -> permissions.requireAuthorWrite(actor, SubmissionType.CHANGE, place))
+        .isInstanceOf(SubmissionException.class);
+    UUID ownerId = UUID.randomUUID();
+    var scoped = new SubmissionActor(actor.id(), actor.roles(), Set.of(ownerId));
+    var info = org.mockito.Mockito.mock(BusinessClients.Place.class);
+    when(clients.place(place)).thenReturn(info);
+    when(info.organizationId()).thenReturn(UUID.randomUUID());
+    assertThatThrownBy(() -> permissions.requireAuthorWrite(scoped, SubmissionType.CHANGE, place))
+        .isInstanceOf(SubmissionException.class);
+    when(info.organizationId()).thenReturn(ownerId);
+    permissions.requireAuthorWrite(scoped, SubmissionType.CHANGE, place);
+    when(clients.hasOrganizationProvider()).thenReturn(true);
     for (var authorization :
         Set.of(
             new BusinessClients.Authorization(false, true),
             new BusinessClients.Authorization(true, false))) {
       when(clients.authorize(actor.id(), place)).thenReturn(authorization);
       for (SubmissionType type : Set.of(SubmissionType.NEW_OFFER, SubmissionType.CHANGE)) {
-        assertThatThrownBy(() -> permissions.requireAuthorWrite(actor, type, place))
+        assertThatThrownBy(() -> permissions.requireAuthorWrite(scoped, type, place))
             .isInstanceOfSatisfying(
                 SubmissionException.class,
                 error -> {
